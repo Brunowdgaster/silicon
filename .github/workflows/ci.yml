@@ -1,0 +1,54 @@
+name: silicon
+
+# A ALU do RV32I em tres linguagens de descricao de hardware, simulada por
+# quatro caminhos e comparada bit a bit com uma referencia em C.
+#
+# `P09_EXIGE=1` faz "pulado" virar "falhou". Sem ele, um runner onde o GHDL
+# nao instalasse mostraria "VHDL: pulado" num relatorio VERDE.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  alu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: as tres ferramentas
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq verilator iverilog ghdl
+          echo "verilator: $(verilator --version)"
+          echo "iverilog:  $(iverilog -V 2>&1 | head -1)"
+          echo "ghdl:      $(ghdl --version | head -1)"
+          # O backend do GHDL decide se `ghdl -e` produz binario. Registrado
+          # aqui porque a diferenca e invisivel: com mcode, `-e` retorna 0 e
+          # nao cria arquivo nenhum.
+          echo "backend:   $(ghdl --version | grep -i 'code generator' || echo '(nao declarado)')"
+
+      - name: o caminho do runner tem espacos?
+        run: |
+          # O GNU Make recusa construir em caminho com espaco, e o Verilator
+          # depende dele. Na maquina onde este projeto foi escrito o caminho
+          # TEM espacos, e o verifica.sh poe o objeto fora por isso.
+          #
+          # Aqui o caminho nao tem -- e esta linha existe para que, no dia em
+          # que tiver, a causa esteja no log antes do erro.
+          case "$PWD" in
+            *" "*) echo "ATENCAO: o caminho tem espacos: $PWD" ;;
+            *)     echo "ok, sem espacos: $PWD" ;;
+          esac
+
+      - name: verificacao em modo estrito
+        env:
+          P09_EXIGE: "1"
+          # Mais casos que o padrao local: o runner e rapido e o custo e
+          # segundos. Os 1200 exaustivos entram de qualquer forma.
+          P09_CASOS: "50000"
+        run: ./verifica.sh

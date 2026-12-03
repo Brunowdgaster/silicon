@@ -1,0 +1,5 @@
+build/
+dados/casos.txt
+*.o
+*.cf
+work-obj*.cf
