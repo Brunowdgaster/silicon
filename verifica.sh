@@ -196,6 +196,40 @@ else
     pula "iverilog ausente (sem ele a prova de deteccao nao roda)"
 fi
 
+# ------------------------------------ o nivel FORMAL, acima da simulacao
+cabecalho "prova formal de equivalencia -- Yosys + SAT, dirigido por Tcl"
+# Tudo acima deste ponto e SIMULACAO: cobre os vetores que rodaram e nada
+# diz sobre os que nao rodaram. E uma evidencia forte com um teto conhecido.
+#
+# A ALU e combinacional, entao da para subir um andar: o Yosys constroi um
+# miter (as duas implementacoes com as mesmas entradas e uma asserção de que
+# as saidas coincidem) e entrega a um solver SAT. Sem modelo, nao existe
+# entrada que as separe -- as 2^68 combinacoes, nao uma amostra.
+#
+# O fluxo e dirigido por Tcl porque Tcl e a lingua do ferramental de
+# silicio, e porque ele faz trabalho real ali: LE o tamanho do problema SAT
+# no log e RECUSA chamar de prova um problema que colapsou. Ver o cabecalho
+# de tcl/equivalencia.tcl -- essa defesa existe porque o fluxo ja passou
+# verde resolvendo 4 clausulas.
+#
+# O VHDL NAO entra aqui: exigiria o ghdl-yosys-plugin, que nao existe nesta
+# maquina. Ele continua no nivel de simulacao, e o README diz qual
+# implementacao esta em qual nivel.
+if command -v yosys >/dev/null 2>&1; then
+    if saida_tcl=$(yosys -q -c tcl/equivalencia.tcl 2>&1); then
+        printf '%s
+' "$saida_tcl" | grep -E '^  (ok|FALHA)|^         ' | sed 's/^/  /'
+    else
+        printf '  [31mFALHA[0m  a prova formal nao passou
+'
+        printf '%s
+' "$saida_tcl" | tail -12 | sed 's/^/        /'
+        falhas=$((falhas + 1))
+    fi
+else
+    pula "yosys ausente (sudo apt-get install yosys tcl)"
+fi
+
 # ------------------------------------------------------------------- placar
 cabecalho "placar"
 # "simulacoes" e nao "linguagens": sao TRES linguagens por QUATRO caminhos,
@@ -212,5 +246,7 @@ fi
 if [ "$pulados" -gt 0 ]; then
     printf '\n\033[33mpassou, com %d pulado(s)\033[0m -- use P09_EXIGE=1 para exigir todos\n' "$pulados"
 else
-    printf '\n\033[32mPASSOU\033[0m -- as tres linguagens identicas a referencia\n'
+    printf '\n\033[32mPASSOU\033[0m -- tres linguagens identicas a referencia por SIMULACAO,\n'
+    printf '         e Verilog == SystemVerilog PROVADO para TODAS as entradas
+'
 fi

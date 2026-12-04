@@ -267,9 +267,111 @@ linguagens sem rodar.
 Que o circuito é sintetizável, que caberia numa FPGA, ou quanto consumiria.
 Nada aqui foi para hardware.
 
-O que está provado é **equivalência funcional** entre três linguagens de
-descrição de hardware e duas referências em software — que é exatamente o que
-um simulador pode provar, e nada além.
+O que está provado é **equivalência funcional**, e agora em dois níveis que
+não se confundem.
+
+## Prova formal: de "concordaram" para "não existe caso em que discordem"
+
+A simulação acima cobre 4200 vetores. É evidência forte com um teto conhecido:
+ela diz que as implementações **concordaram nos casos que rodaram**, e nada
+sobre os que não rodaram.
+
+A ALU é **combinacional** — sem estado, sem relógio — e isso permite subir um
+andar. O Yosys monta um *miter* (as duas implementações com as mesmas
+entradas, e uma asserção de que as saídas coincidem) e entrega a um solver
+SAT. Se o solver não acha modelo, **não existe entrada que as separe**:
+
+```
+ok     Verilog == SystemVerilog, PROVADO para todas as entradas
+       6789 variaveis, 18751 clausulas -- cobre 2^68 combinacoes
+```
+
+2⁶⁸ é `2³² (a) × 2³² (b) × 2⁴ (sel)`. A simulação nunca chegaria lá.
+
+### E o fluxo tem de reprovar a ALU defeituosa
+
+Pelo mesmo motivo que o nível de simulação tem: um fluxo que aprova tudo
+aprovaria também duas implementações corretas, e não teria provado nada. O
+solver não só reprova — ele **exibe a entrada que separa**:
+
+```
+ok     a ALU defeituosa e REPROVADA -- o fluxo detecta
+       in_a             7185  0x1c11
+       in_b       -536863760  0xe0001bf0
+       in_sel              2  0x2
+```
+
+`sel = 2` é **SLT**, `a` é positivo e `b` é negativo. O solver encontrou
+sozinho exatamente a armadilha que o `alu_defeituosa.v` documenta —
+`SLT` sem `$signed()` vira `SLTU`, e só casos com um operando negativo a
+expõem. Ninguém escolheu esse vetor; ele caiu do SAT.
+
+### Tcl, e por que ele não é enfeite aqui
+
+O fluxo está em [`tcl/equivalencia.tcl`](tcl/equivalencia.tcl). Tcl é a língua
+franca do ferramental de silício — Vivado, Quartus, Design Compiler, OpenROAD
+e o próprio Yosys expõem o fluxo como comandos Tcl, e todo projeto de hardware
+sério tem uma pasta de `.tcl` que ninguém ousa tocar.
+
+Ele entra aqui fazendo o que faz na indústria: **dirigindo a ferramenta**. E
+faz trabalho que um `yosys -s` não faria — lê o tamanho do problema SAT no log
+e **recusa chamar de prova um problema que colapsou**.
+
+#### Essa defesa existe porque o fluxo já passou verde provando nada
+
+A primeira versão usava `prep -top miter` antes do `sat`, que é o que quase
+todo tutorial mostra. Ela passou:
+
+```
+Import proof for assert: 1'1 when 1'1.
+Solving problem with 2 variables and 4 clauses..
+SAT proof finished - no model found: SUCCESS!
+```
+
+**Duas variáveis.** O `opt` dentro do `prep` reduziu os dois circuitos ao mesmo
+grafo por *hashing* estrutural e dobrou a asserção para a constante 1 — o SAT
+recebeu um problema trivial e o resolveu em nada.
+
+Equivalência por hashing estrutural também é prova; o problema não é o
+resultado. O problema é que **um miter mal construído — portas que não se
+ligam — produziria exatamente o mesmo `SUCCESS!` vazio**, e o fluxo imprimiria
+a mesma linha verde.
+
+Trocar `prep` por `hierarchy` fez o caso bom passar a resolver 6789 variáveis,
+em 0,25 s — não havia sequer motivo para o atalho. E o piso de cláusulas ficou
+no script, verificado por mutação: reintroduzindo o `prep`, ele sai com código
+1 dizendo `o Yosys disse SUCCESS com so 4 clausulas (piso: 1000)`.
+
+#### Onze dos doze passes do Yosys somem no modo Tcl
+
+`yosys -c` roda um Tcl de verdade, e `yosys -import` traz os passes para o
+escopo global — mas **um built-in do Tcl ganha de um comando importado, sem
+aviso**. Perguntando ao próprio Tcl com `info commands`:
+
+| passe do Yosys | é built-in do Tcl? |
+|---|---|
+| `proc`, `rename`, `read`, `eval`, `trace`, `exec`, `history`, `info`, `split`, `select`, `stat` | **sim — o passe some** |
+| `write` | não |
+
+`proc` e `select` estão entre os passes mais usados do Yosys. E o erro não
+menciona ofuscamento: `rename alu alu_v` devolveu
+`can't rename "alu": command doesn't exist` — a mensagem do **`rename` do
+Tcl**, falando de um comando Tcl que de fato não existe.
+
+Por isso toda chamada no script usa a forma `yosys <passe>`.
+
+### O VHDL fica de fora da prova, e isso está declarado
+
+Trazer VHDL para o Yosys exigiria o `ghdl-yosys-plugin`, que não existe nesta
+máquina:
+
+```
+ERROR: Can't load module `./ghdl': /usr/lib/yosys/plugins/ghdl.so:
+cannot open shared object file
+```
+
+O VHDL continua no nível de **simulação**, onde sempre esteve. Apresentar um
+nível como o outro é o único erro que este projeto não pode cometer.
 
 ## Estrutura
 
@@ -283,5 +385,6 @@ systemverilog/tb_alu.sv   testbench (break, string, logic)
 vhdl/alu.vhd              VHDL-2008 (signed/unsigned como TIPOS)
 vhdl/tb_alu.vhd           testbench (std.textio, generic)
 python/compara.py         os três níveis + a terceira opinião sobre a referência
+tcl/equivalencia.tcl      a prova formal (Yosys + SAT), dirigida por Tcl
 verifica.sh               roda tudo; P09_EXIGE torna "pulado" em "falhou"
 ```

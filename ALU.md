@@ -7,6 +7,31 @@ referência em C — **bit a bit, em dezenas de milhares de casos**.
 Nada aqui precisa de FPGA. As três simulam em CPU: Verilog e SystemVerilog com
 Verilator e Icarus, VHDL com GHDL.
 
+E acima da simulação há um segundo nível, que não é uma simulação melhor — é
+outra coisa:
+
+| nível | o que cobre | implementações |
+|---|---|---|
+| **simulação** | os vetores que rodaram (4200) | Verilog, SystemVerilog, VHDL |
+| **prova formal** | **todas as 2⁶⁸ entradas** | Verilog, SystemVerilog |
+
+2⁶⁸ é `2³² (a) × 2³² (b) × 2⁴ (sel)`. Nenhuma simulação chega lá, e é por isso
+que os dois níveis não se misturam: o primeiro diz *"concordaram nos casos que
+vimos"*, o segundo diz *"não existe caso em que discordem"*.
+
+A ponte entre os dois é a ALU ser **combinacional**. Sem estado e sem relógio,
+o Yosys monta um *miter* — as duas implementações com as mesmas entradas e uma
+asserção de que as saídas coincidem — e entrega a um solver SAT. Se não há
+modelo, não há entrada que as separe.
+
+O fluxo é dirigido por **Tcl** (`tcl/equivalencia.tcl`), que é a língua do
+ferramental de silício: Vivado, Quartus, OpenROAD e o próprio Yosys expõem o
+fluxo como comandos Tcl.
+
+> **O VHDL fica de fora da prova**, e isso é limitação declarada: trazer VHDL
+> para o Yosys exigiria o `ghdl-yosys-plugin`, que não existe nesta máquina.
+> Ele continua no nível de simulação, onde sempre esteve.
+
 ## Por que a ALU antes do processador
 
 O plano original diz "CPU RISC-V em Verilog rodando a VM do P01". A ALU é o
