@@ -3,3 +3,9 @@ dados/casos.txt
 *.o
 *.cf
 work-obj*.cf
+
+# Pastas vazias que existiam sem rastreio e foram commitadas por engano
+# num `git add -A`: o README nao as lista na Estrutura, e publicar diretorio
+# vazio e nao documentado e a versao pequena do rotulo que nada verifica.
+docs/
+src/
