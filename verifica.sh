@@ -329,6 +329,34 @@ else
     pula "yosys ausente (sudo apt-get install yosys tcl)"
 fi
 
+# ------------------------------------------------- o build como grafo (make)
+#
+# Esta secao nao confere a ALU: ela confere o BUILD. Ate aqui este script
+# reconstruia tudo a cada execucao, porque um script e uma sequencia -- e
+# "reconstruir tudo sempre" esconde um erro inteiro de classe: a relacao entre
+# o gerador de casos e o corpus que ele gera existia so na ORDEM das linhas 59
+# e 60, e nao em lugar nenhum que uma ferramenta pudesse conferir.
+#
+# O Makefile declara essas arestas, e o tools/mede_incremental.sh afirma tres
+# propriedades delas com `make -n` -- sem cronometrar nada, entao sem variar
+# com a carga da maquina.
+cabecalho "o build como grafo de dependencias (make)"
+if command -v make >/dev/null 2>&1; then
+    saida_make=$(timeout 1200 bash tools/mede_incremental.sh 2>&1)
+    if [ $? -eq 0 ]; then
+        printf '%s
+' "$saida_make" | grep -E '^  (ok|FALHA)|^---' | sed 's/^/  /'
+    else
+        printf '  [31mFALHA[0m  uma propriedade do grafo de build falhou
+'
+        printf '%s
+' "$saida_make" | tail -10 | sed 's/^/        /'
+        falhas=$((falhas + 1))
+    fi
+else
+    pula "make ausente (sudo apt-get install make)"
+fi
+
 # ------------------------------------------------------------------- placar
 cabecalho "placar"
 # "simulacoes" e nao "linguagens": sao TRES linguagens por QUATRO caminhos,

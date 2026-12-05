@@ -79,3 +79,13 @@ jobs:
           # segundos. Os 1200 exaustivos entram de qualquer forma.
           P09_CASOS: "50000"
         run: ./verifica.sh
+
+      # O verifica.sh ja AFIRMA as tres propriedades do grafo de build. Este
+      # passo confere que elas podem FALHAR: quebra o Makefile de tres formas
+      # e exige que cada uma derrube exatamente a checagem correspondente.
+      #
+      # Fica separado porque reconstroi o projeto quatro vezes, e porque uma
+      # falha aqui quer dizer outra coisa: nao que o build esteja errado, mas
+      # que a MEDICAO do build nao mede.
+      - name: as propriedades do grafo podem falhar? (mutantes do Makefile)
+        run: make mutantes
