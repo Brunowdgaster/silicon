@@ -23,7 +23,7 @@ jobs:
       - name: as tres ferramentas
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq verilator iverilog ghdl yosys tcl
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y -qq verilator iverilog ghdl yosys tcl < /dev/null
           # `yosys` e `tcl` sao o nivel FORMAL, que e outra coisa e nao uma
           # simulacao melhor: o miter + SAT cobre as 2^68 entradas, onde a
           # simulacao cobre os 4200 vetores que rodaram.
@@ -55,7 +55,7 @@ jobs:
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get install -y gcc-riscv64-unknown-elf qemu-user
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y gcc-riscv64-unknown-elf qemu-user < /dev/null
           riscv64-unknown-elf-as --version | head -1
           qemu-riscv32 --version | head -1
 
