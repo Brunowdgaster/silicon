@@ -164,6 +164,44 @@ simulacoes de HDL: 4, sobre 3 linguagens (Verilog x2, SystemVerilog, VHDL)
 execucao na ISA:   1 (Assembly RV32I, no qemu-riscv32)
 ```
 
+### A guarda de buffer funcionou, e a lição foi não precisar dela
+
+A primeira versão lia a entrada toda para um buffer de 1 MB, com uma guarda
+que saía com código 70 se não couber.
+
+**A guarda funcionou.** Na CI o `P09_CASOS` gera 51 200 casos — 1,38 MB — e o
+programa disse exatamente isso:
+
+```
+  FALHA na execucao
+      entrada maior que o buffer
+```
+
+Em vez de escrever fora do buffer e produzir lixo plausível, que é o que
+acontece quando a verificação não está lá.
+
+**Mas a guarda certa ali era não ter limite.** Aumentar o número só moveria a
+parede, e o próximo `P09_CASOS` a encontraria de novo. Agora o programa
+processa em **fluxo**: lê um pedaço, consome as linhas completas, move o resto
+para o início, lê mais. Medido em três escalas:
+
+| casos | resultado |
+|---|---|
+| 4 200 | idêntico |
+| 52 400 | idêntico |
+| 201 200 | idêntico |
+
+Duas sutilezas que o fluxo obriga a tratar, e que a leitura-de-uma-vez
+esconde:
+
+- **`read` pode devolver menos do que foi pedido** sem que seja fim de
+  arquivo. Tratar a primeira leitura como completa funciona na maioria dos
+  casos e falha justamente nos arquivos grandes — o pior tipo de defeito para
+  encontrar depois.
+- **uma linha pode ficar partida entre duas leituras.** O laço garante
+  `LINHA_MAX` bytes disponíveis antes de tocar nos campos; sem isso o sintoma
+  apareceria como *valor hexadecimal errado*, e não como erro de I/O.
+
 ### Sem libc, e por quê
 
 Não há `printf`, `fscanf` ou `malloc`. O programa fala com o kernel por

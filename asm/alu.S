@@ -81,11 +81,23 @@
     .equ SEL_SUB,  0x8
     .equ SEL_SRA,  0xD
 
-    # 4200 casos x 27 bytes cabem em 128 KB com folga; a saida e 9 bytes por
-    # caso. Os tamanhos sao GENEROSOS e CONFERIDOS: se a entrada nao couber, o
-    # programa sai com codigo 70 em vez de escrever fora do buffer.
-    .equ TAM_ENT, 1048576
-    .equ TAM_SAI,  262144
+    # Buffers de TRABALHO, e nao de arquivo inteiro.
+    #
+    # A primeira versao lia a entrada toda para um buffer de 1 MB, com uma
+    # guarda que saia com codigo 70 se nao couber. A guarda funcionou: na CI o
+    # `P09_CASOS` gera 51200 casos, que dao 1,38 MB, e o programa disse
+    # `entrada maior que o buffer` em vez de escrever fora dele.
+    #
+    # Mas a guarda certa ali seria nao ter limite. Aumentar o numero so moveria
+    # a parede, e o proximo `P09_CASOS` a encontraria de novo. Agora o programa
+    # processa em FLUXO: le um pedaco, consome as linhas completas, move o resto
+    # para o inicio e le mais. O tamanho do arquivo deixou de importar.
+    #
+    # 64 KB da ~2400 linhas por leitura, e a saida e descarregada quando falta
+    # espaco. Nenhum dos dois numeros aparece em afirmacao nenhuma do projeto.
+    .equ TAM_ENT, 65536
+    .equ TAM_SAI, 65536
+    .equ LINHA_MAX, 64            # folga sobre os 27 bytes de uma linha
 
     .section .bss
     .align 4
@@ -97,9 +109,6 @@ saida:
     .section .rodata
 hexdig:
     .ascii "0123456789abcdef"
-msg_cheio:
-    .ascii "entrada maior que o buffer\n"
-    .equ LEN_CHEIO, . - msg_cheio
 
     .section .text
     .globl _start
@@ -108,46 +117,36 @@ msg_cheio:
 # _start
 # ---------------------------------------------------------------------------
 _start:
-    # ---- le toda a entrada -------------------------------------------------
-    # `read` pode devolver MENOS do que foi pedido, mesmo sem fim de arquivo.
-    # O laco e obrigatorio: tratar a primeira leitura como completa funciona
-    # na maioria dos casos e falha justamente nos grandes, que e o pior tipo
-    # de defeito para encontrar depois.
-    la      s0, entrada           # inicio do buffer
-    mv      s1, s0                # cursor de escrita
-    li      s2, TAM_ENT
-le_mais:
-    mv      a0, zero              # fd 0 = stdin
-    li      a7, SYS_READ
-    mv      a1, s1
-    la      t0, entrada
-    sub     t1, s1, t0            # quanto ja foi lido
-    sub     a2, s2, t1            # espaco restante
-    beqz    a2, buffer_cheio
-    ecall
-    blez    a0, leu_tudo          # 0 = EOF, negativo = erro
-    add     s1, s1, a0
-    j       le_mais
-
-buffer_cheio:
-    li      a7, SYS_WRITE
-    li      a0, 2
-    la      a1, msg_cheio
-    li      a2, LEN_CHEIO
-    ecall
-    li      a7, SYS_EXIT
-    li      a0, 70
-    ecall
-
-leu_tudo:
-    # s0 = cursor de leitura, s1 = fim da entrada, s3 = cursor de saida
-    la      s3, saida
+    la      s0, entrada           # cursor de leitura
+    la      s1, entrada           # fim dos dados validos
+    la      s3, saida             # cursor de saida
+    mv      s9, zero              # 0 = ainda ha o que ler; 1 = fim de arquivo
+    jal     enche
 
 # ---------------------------------------------------------------------------
 # laco principal: uma linha = tres campos de 8 digitos hexadecimais
 # ---------------------------------------------------------------------------
 proxima_linha:
+    # Garante LINHA_MAX bytes disponiveis antes de tocar nos campos. Sem isso,
+    # uma linha partida entre duas leituras seria lida pela metade -- e o
+    # sintoma apareceria como valor hexadecimal errado, nao como erro de I/O.
+    sub     t0, s1, s0
+    li      t1, LINHA_MAX
+    bgeu    t0, t1, linha_pronta
+    bnez    s9, linha_pronta      # fim de arquivo: o que sobrou e o que ha
+    jal     enche
+linha_pronta:
     bgeu    s0, s1, fim           # entrada esgotada
+
+    # Descarrega a saida se faltar espaco para esta linha (9 bytes).
+    la      t0, saida
+    li      t1, TAM_SAI
+    add     t0, t0, t1
+    sub     t0, t0, s3
+    li      t1, 16
+    bgeu    t0, t1, espaco_ok
+    jal     descarrega
+espaco_ok:
 
     # Pula espaco em branco e fins de linha. Tolerar isso aqui, em vez de
     # assumir exatamente um separador, e o que faz o programa ler o mesmo
@@ -241,31 +240,82 @@ emite:
     j       proxima_linha
 
 fim:
-    # ---- escreve a saida de uma vez ---------------------------------------
-    # `write` tambem pode escrever menos do que foi pedido.
-    la      t2, saida
-    sub     s7, s3, t2            # total a escrever
-    la      s8, saida
-escreve_mais:
-    beqz    s7, saiu
-    li      a7, SYS_WRITE
-    li      a0, 1
-    mv      a1, s8
-    mv      a2, s7
-    ecall
-    blez    a0, erro_escrita
-    add     s8, s8, a0
-    sub     s7, s7, a0
-    j       escreve_mais
-
-erro_escrita:
-    li      a7, SYS_EXIT
-    li      a0, 74
-    ecall
-
+    jal     descarrega
 saiu:
     li      a7, SYS_EXIT
     mv      a0, zero
+    ecall
+
+# ---------------------------------------------------------------------------
+# enche -- move o resto nao consumido para o inicio e le mais
+#
+# `read` pode devolver MENOS do que foi pedido mesmo sem fim de arquivo, e o
+# laco e obrigatorio: tratar a primeira leitura como completa funciona na
+# maioria dos casos e falha justamente nos arquivos grandes -- que e o pior
+# tipo de defeito para encontrar depois.
+#
+# Preserva ra em s11, porque e chamada de dentro do laco principal.
+# ---------------------------------------------------------------------------
+enche:
+    mv      s11, ra
+    # move [s0, s1) para o inicio do buffer
+    la      t0, entrada
+    beq     s0, t0, ench_le       # ja esta no inicio
+ench_move:
+    bgeu    s0, s1, ench_fim_move
+    lbu     t1, 0(s0)
+    sb      t1, 0(t0)
+    addi    s0, s0, 1
+    addi    t0, t0, 1
+    j       ench_move
+ench_fim_move:
+    mv      s1, t0
+    la      s0, entrada
+ench_le:
+    # le enquanto houver espaco e dados
+    la      t0, entrada
+    li      t1, TAM_ENT
+    add     t0, t0, t1            # fim do buffer
+    sub     a2, t0, s1            # espaco livre
+    beqz    a2, ench_volta
+    li      a7, SYS_READ
+    mv      a0, zero
+    mv      a1, s1
+    ecall
+    blez    a0, ench_eof
+    add     s1, s1, a0
+    j       ench_le
+ench_eof:
+    li      s9, 1
+ench_volta:
+    mv      ra, s11
+    ret
+
+# ---------------------------------------------------------------------------
+# descarrega -- escreve [saida, s3) e volta o cursor ao inicio
+#
+# `write` tambem pode escrever menos do que foi pedido.
+# ---------------------------------------------------------------------------
+descarrega:
+    mv      s11, ra
+    la      s8, saida
+desc_mais:
+    bgeu    s8, s3, desc_fim
+    li      a7, SYS_WRITE
+    li      a0, 1
+    mv      a1, s8
+    sub     a2, s3, s8
+    ecall
+    blez    a0, desc_erro
+    add     s8, s8, a0
+    j       desc_mais
+desc_fim:
+    la      s3, saida
+    mv      ra, s11
+    ret
+desc_erro:
+    li      a7, SYS_EXIT
+    li      a0, 74
     ecall
 
 # ---------------------------------------------------------------------------
