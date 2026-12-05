@@ -52,6 +52,143 @@ para que a linha dissesse qual.
 
 Concordaram nos 4200 casos.
 
+## Assembly RV32I: a ISA como autoridade, e não mais um porte
+
+As três descrições de hardware acima são conferidas contra
+[`c/referencia.c`](c/referencia.c) — que é **uma leitura minha** da
+especificação do RV32I. A referência em Python confere a em C, e as duas
+concordam.
+
+**Mas as duas são minhas.** Se eu tivesse lido a especificação errado, as
+cinco concordariam e estariam erradas juntas. O projeto não tinha como notar.
+
+É o mesmo problema que o Maxima resolveu no `p05-datalab`: **concordância não
+é correção**, e comparar implementações entre si não diz qual delas é o
+referencial.
+
+Aqui a autoridade muda de natureza. Cada operação é executada pela
+**instrução** correspondente:
+
+| seletor | instrução | | seletor | instrução |
+|---|---|---|---|---|
+| `SEL_ADD` | `add` | | `SEL_XOR` | `xor` |
+| `SEL_SUB` | `sub` | | `SEL_SRL` | `srl` |
+| `SEL_SLL` | `sll` | | `SEL_SRA` | `sra` |
+| `SEL_SLT` | `slt` | | `SEL_OR` | `or` |
+| `SEL_SLTU` | `sltu` | | `SEL_AND` | `and` |
+
+Sem emulação, sem aritmética equivalente, sem interpretação da especificação. E
+o `qemu-riscv32` que executa é um emulador independente, escrito por outras
+pessoas a partir da mesma especificação.
+
+```
+  executado: 4200 linhas
+  assembly-rv32i   OK   4200 de 4200 identicos
+```
+
+Idêntico na primeira execução.
+
+### O achado: a máscara de 5 bits está no silício
+
+O RV32I manda que deslocamentos usem apenas `b[4:0]`. **Cada implementação
+deste projeto paga isso de um jeito diferente:**
+
+| | como paga |
+|---|---|
+| `c/referencia.c` | escreve `& 31` **à mão** — e não por elegância: `x << 32` é **comportamento indefinido** em C (em x86 a instrução mascara e devolve `x`, em ARM devolve zero) |
+| Verilog e VHDL | escrevem `b[4:0]` explicitamente |
+| `asm/alu.S` | **não escreve máscara nenhuma** |
+
+Não é descuido. `sll rd, rs1, rs2` usa `rs2[4:0]` **por definição da
+codificação da instrução**. A máscara não está no meu código porque está no
+silício.
+
+Das quatro implementações, esta é a única em que a regra **não precisa ser
+reafirmada** — e é isso que a torna uma autoridade melhor que as outras três.
+
+E a afirmação é **medida**, não lida na especificação:
+
+```
+ok    a mascara de 5 bits esta na ISA: escreve-la a mao nao muda nada,
+      e o corpus tem 909 deslocamentos com b >= 32 para exerce-la
+```
+
+> Essa é uma mutação **positiva**: acrescentar a máscara à mão **não pode**
+> mudar nada. Sem os 909 casos com `b ≥ 32`, o verde seria vazio — e a suíte
+> conta esses casos em vez de supor que existem.
+
+### As duas armadilhas de sinal, exercidas
+
+| mutação | divergências |
+|---|---|
+| `srl` → `sra` | **134** de 4200 |
+| `slt` → `sltu` | **173** de 4200 |
+
+### Um comentário meu estava errado, e a mutação mostrou
+
+Escrevi em `escreve_hex8` que usar `sra` em vez de `srl` faria todo valor
+negativo sair como `ffffffff…`. Troquei, e a saída ficou **idêntica** nos 4200
+casos.
+
+O motivo é o `andi t0, t0, 0xF` seguinte: `sra` e `srl` diferem **só nos bits
+que entram pela esquerda** — para um deslocamento de 28, dos bits 4 ao 31 — e
+o `andi` descarta exatamente esses.
+
+`srl` continua sendo o certo a escrever, porque a intenção é extrair um
+*nibble*. Mas a mutação é **incapaz de mudar o resultado**, e por isso ela
+**não está na suíte**: um verde que não pode ficar vermelho não é informação.
+
+> Vale mais que a correção em si: eu escrevi um comentário confiante sobre
+> comportamento de bit, e a única razão de ele não ter ficado no repositório
+> como verdade foi **ter testado a afirmação em vez de confiar nela**.
+
+### E o placar tinha um rótulo que envelheceu
+
+Depois que o Assembly entrou, o placar passou a imprimir:
+
+```
+simulacoes: 5, sobre 3 linguagens (Verilog, SystemVerilog, VHDL)
+```
+
+**As duas metades ficaram falsas de uma vez.** O Assembly não é simulação da
+minha descrição de hardware — é a ISA executando a própria instrução — e é uma
+quarta linguagem.
+
+O arquivo já tinha um comentário avisando desse risco exato: *"chamar quatro de
+linguagens seria o rótulo correndo na frente do que foi medido"*. **O rótulo
+envelheceu de todo jeito, porque era fixo no código.** Agora os dois números
+são contados:
+
+```
+simulacoes de HDL: 4, sobre 3 linguagens (Verilog x2, SystemVerilog, VHDL)
+execucao na ISA:   1 (Assembly RV32I, no qemu-riscv32)
+```
+
+### Sem libc, e por quê
+
+Não há `printf`, `fscanf` ou `malloc`. O programa fala com o kernel por
+`ecall` (`a7` = 63 `read`, 64 `write`, 93 `exit`).
+
+**Não é purismo.** Uma libc para `rv32` não está empacotada nesta distribuição:
+o `gcc-riscv64-unknown-elf` traz newlib para *bare-metal*, e o
+`riscv64-linux-gnu` só produz `rv64`. Escrever as syscalls à mão é o que torna
+o programa executável pelo `qemu-riscv32` **sem nenhuma dependência
+adicional** — e é por isso que a CI consegue rodá-lo.
+
+Efeito colateral bom: o parser de hexadecimal e a formatação de saída são
+código RV32I visível, não chamada de biblioteca. **O arquivo mede a linguagem,
+não a libc.**
+
+### E o `spike` não serviu
+
+O `spike` é o simulador oficial da ISA e seria a escolha natural. O pacote
+desta distribuição responde `--help` com **saída vazia** e **trava** se
+chamado sem argumento — medido, e teve de ser morto depois de 10 minutos.
+
+O `qemu-riscv32` já vem com `qemu-user`, executa o ELF32 estático direto, e é
+igualmente independente do meu código. **A segunda escolha serviu melhor, e o
+motivo está registrado em vez de a troca parecer arbitrária.**
+
 ## O que a comparação verifica, em três níveis
 
 Um comparador ingênuo responde só ao primeiro.

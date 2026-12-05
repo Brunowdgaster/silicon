@@ -41,6 +41,24 @@ jobs:
           # nao cria arquivo nenhum.
           echo "backend:   $(ghdl --version | grep -i 'code generator' || echo '(nao declarado)')"
 
+      - name: a cadeia RISC-V (a ISA como autoridade)
+        # `gcc-riscv64-unknown-elf` traz o montador e o ligador; `qemu-user`
+        # traz o `qemu-riscv32`, que executa o ELF32 estatico direto.
+        #
+        # NAO instala `spike`, que seria o simulador oficial da ISA: o pacote
+        # desta distribuicao responde `--help` com saida VAZIA e TRAVA se
+        # chamado sem argumento. Medido, e teve de ser morto depois de dez
+        # minutos. O qemu-riscv32 e igualmente independente do meu codigo.
+        #
+        # Sem `-qq`: foi ele que escondeu, no p08, o apt abortando por um nome
+        # de pacote errado.
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get install -y gcc-riscv64-unknown-elf qemu-user
+          riscv64-unknown-elf-as --version | head -1
+          qemu-riscv32 --version | head -1
+
       - name: o caminho do runner tem espacos?
         run: |
           # O GNU Make recusa construir em caminho com espaco, e o Verilator

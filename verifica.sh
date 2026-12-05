@@ -149,6 +149,105 @@ else
     pula "ghdl ausente"
 fi
 
+# ------------------------------------- Assembly RISC-V: a ISA como AUTORIDADE
+cabecalho "Assembly RV32I (as + ld + qemu-riscv32) -- a ISA executando a si mesma"
+
+# As tres descricoes de hardware acima sao conferidas contra c/referencia.c,
+# que e uma leitura MINHA da especificacao. A referencia em Python confere a em
+# C, e as duas concordam -- mas as duas sao minhas. Se eu tivesse lido a
+# especificacao errado, as cinco concordariam e estariam erradas juntas.
+#
+# E o mesmo problema que o Maxima resolveu no p05-datalab: concordancia nao e
+# correcao, e comparar implementacoes entre si nao diz qual e o referencial.
+#
+# Aqui a autoridade muda de natureza: cada operacao e executada pela INSTRUCAO
+# correspondente da ISA, num emulador independente escrito por outras pessoas.
+# Nao ha emulacao, nao ha aritmetica equivalente, nao ha interpretacao.
+if ! command -v riscv64-unknown-elf-as >/dev/null 2>&1; then
+    pula "riscv64-unknown-elf-as ausente"
+elif ! command -v qemu-riscv32 >/dev/null 2>&1; then
+    pula "qemu-riscv32 ausente"
+else
+    if riscv64-unknown-elf-as -march=rv32i -mabi=ilp32 -o build/alu_asm.o asm/alu.S 2>build/asm.err \
+       && riscv64-unknown-elf-ld -m elf32lriscv -o build/alu_asm.elf build/alu_asm.o 2>>build/asm.err; then
+
+        # `qemu-riscv32` e nao `spike`: o spike empacotado nesta distribuicao
+        # responde `--help` com saida VAZIA e trava se chamado sem argumento --
+        # medido, e teve de ser morto. O qemu-riscv32 ja vem instalado com
+        # `qemu-user` e executa o ELF32 estatico direto.
+        if timeout 300 qemu-riscv32 build/alu_asm.elf < dados/casos.txt > build/saida_asm.txt 2>>build/asm.err; then
+            echo "  executado: $(wc -l < build/saida_asm.txt) linhas"
+            saidas+=("assembly-rv32i=build/saida_asm.txt")
+        else
+            echo "  FALHA na execucao"; falhas=$((falhas + 1))
+            head -3 build/asm.err | sed 's/^/      /'
+        fi
+    else
+        echo "  FALHA ao montar ou ligar"; falhas=$((falhas + 1))
+        head -4 build/asm.err | sed 's/^/      /'
+    fi
+
+    # ---- as mutacoes, de DUAS naturezas -----------------------------------
+    if [ -s build/saida_asm.txt ] && python3 asm/gera_mutantes.py 2>build/mut.err; then
+        monta_mut() {
+            riscv64-unknown-elf-as -march=rv32i -mabi=ilp32 -o "build/$1.o" "build/$1.S" 2>/dev/null \
+              && riscv64-unknown-elf-ld -m elf32lriscv -o "build/$1.elf" "build/$1.o" 2>/dev/null \
+              && timeout 300 qemu-riscv32 "build/$1.elf" < dados/casos.txt > "build/$1.out" 2>/dev/null
+        }
+
+        # NEGATIVAS: trocar uma instrucao pela vizinha de sinal TEM de divergir.
+        # Sao as duas armadilhas que a ALU existe para pegar, e o `exaustividade`
+        # mais abaixo exige que o corpus as cubra.
+        for par in "m1_srl_vira_sra:SRL trocado por SRA" "m2_slt_vira_sltu:SLT trocado por SLTU"; do
+            mut="${par%%:*}"; desc="${par#*:}"
+            if monta_mut "$mut"; then
+                d=$(diff build/esperado.txt "build/$mut.out" 2>/dev/null | grep -c '^<' || true)
+                if [ "$d" -gt 0 ]; then
+                    printf '  ok      %s diverge em %s de %s casos\n' \
+                        "$desc" "$d" "$(wc -l < build/esperado.txt)"
+                else
+                    printf '  \033[31mFALHA\033[0m  %s NAO mudou a saida -- a armadilha nao e exercida\n' "$desc"
+                    falhas=$((falhas + 1))
+                fi
+            else
+                pula "$mut nao montou"
+            fi
+        done
+
+        # POSITIVA: acrescentar a mascara de 5 bits A MAO nao pode mudar nada,
+        # porque `sll`/`srl`/`sra` usam `rs2[4:0]` por definicao da CODIFICACAO.
+        #
+        # E a unica das quatro implementacoes em que a regra nao precisa ser
+        # reafirmada: o C escreve `& 31` (sem isso, `x << 32` e comportamento
+        # INDEFINIDO), o Verilog e o VHDL escrevem `b[4:0]`, e o Assembly nao
+        # escreve nada -- porque a mascara esta no silicio.
+        #
+        # Sem esta verificacao, essa frase seria leitura da especificacao. Com
+        # ela, e medicao.
+        if monta_mut m4_mascara_a_mao; then
+            if cmp -s build/esperado.txt build/m4_mascara_a_mao.out; then
+                n32=$(awk '{ s=strtonum("0x" $3); b=strtonum("0x" $2);
+                             if ((s==1||s==5||s==13) && b>=32) n++ } END { print n+0 }' dados/casos.txt)
+                if [ "$n32" -gt 0 ]; then
+                    printf '  ok      a mascara de 5 bits esta na ISA: escreve-la a mao nao muda nada,\n'
+                    printf '          e o corpus tem %s deslocamentos com b >= 32 para exerce-la\n' "$n32"
+                else
+                    printf '  \033[31mFALHA\033[0m  nenhum deslocamento com b >= 32 no corpus --\n'
+                    printf '          a afirmacao sobre a mascara nao esta sendo exercida\n'
+                    falhas=$((falhas + 1))
+                fi
+            else
+                printf '  \033[31mFALHA\033[0m  a mascara a mao MUDOU a saida -- a ISA nao mascara como eu afirmei\n'
+                falhas=$((falhas + 1))
+            fi
+        else
+            pula "m4_mascara_a_mao nao montou"
+        fi
+    elif [ -s build/saida_asm.txt ]; then
+        echo "  FALHA ao gerar os mutantes"; falhas=$((falhas + 1))
+        head -4 build/mut.err | sed 's/^/      /'
+    fi
+fi
 # --------------------------------------------------------------- comparacao
 cabecalho "comparacao"
 if [ ${#saidas[@]} -eq 0 ]; then
@@ -235,8 +334,22 @@ cabecalho "placar"
 # "simulacoes" e nao "linguagens": sao TRES linguagens por QUATRO caminhos,
 # porque o mesmo Verilog passa por dois simuladores. Chamar quatro de
 # "linguagens" seria o rotulo correndo na frente do que foi medido.
-printf '  simulacoes: %d, sobre 3 linguagens (Verilog, SystemVerilog, VHDL)\n' \
-    "$(printf '%s\n' "${saidas[@]:-}" | grep -c . || true)"
+# As duas naturezas sao contadas SEPARADAS, e nao e preciosismo: o Assembly
+# nao e uma simulacao da minha descricao de hardware. Ele e a ISA executando
+# a propria instrucao num emulador que outras pessoas escreveram.
+#
+# A primeira versao deste placar dizia `simulacoes: 5, sobre 3 linguagens`
+# depois de o Assembly entrar, e as duas metades da frase ficaram falsas de
+# uma vez. O comentario logo acima ja avisava do risco -- "chamar quatro de
+# linguagens seria o rotulo correndo na frente do que foi medido" -- e o
+# rotulo envelheceu de todo jeito, porque ele era FIXO NO CODIGO.
+#
+# Agora os dois numeros sao contados.
+n_isa=$(printf '%s\n' "${saidas[@]:-}" | grep -c '^assembly-' || true)
+n_tot=$(printf '%s\n' "${saidas[@]:-}" | grep -c . || true)
+printf '  simulacoes de HDL: %d, sobre 3 linguagens (Verilog x2, SystemVerilog, VHDL)\n' \
+    "$((n_tot - n_isa))"
+printf '  execucao na ISA:   %d (Assembly RV32I, no qemu-riscv32)\n' "$n_isa"
 printf '  falhas: %d    pulados: %d\n' "$falhas" "$pulados"
 
 if [ "$falhas" -gt 0 ]; then
@@ -246,7 +359,8 @@ fi
 if [ "$pulados" -gt 0 ]; then
     printf '\n\033[33mpassou, com %d pulado(s)\033[0m -- use P09_EXIGE=1 para exigir todos\n' "$pulados"
 else
-    printf '\n\033[32mPASSOU\033[0m -- tres linguagens identicas a referencia por SIMULACAO,\n'
+    printf '\n\033[32mPASSOU\033[0m -- tres linguagens de HDL identicas por SIMULACAO,\n'
+    printf '         o Assembly RV32I identico por EXECUCAO na propria ISA,\n'
     printf '         e Verilog == SystemVerilog PROVADO para TODAS as entradas
 '
 fi
