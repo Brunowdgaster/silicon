@@ -358,6 +358,38 @@ else
 fi
 
 # ------------------------------------------------------------------- placar
+cabecalho "micropython/ -- o eixo produtividade <-> controle, em bytes"
+# O plano do P09 diz que "MicroPython e Arduino mostram o espectro
+# produtividade -> controle no mesmo periferico". Esse eixo e facil de
+# descrever e quase nunca medido.
+#
+# O micropython/alu.py roda SEM ALTERACAO no CPython e no MicroPython -- e
+# isso nao e elegancia, e o que torna a medicao honesta: se fossem dois
+# arquivos, a diferenca de memoria poderia vir do codigo.
+#
+# E o achado nao e "MicroPython usa menos memoria". E que o IDIOMA normal do
+# CPython -- acumular numa lista e `join` no fim -- NAO CABE no heap padrao do
+# MicroPython: 48.600 bytes, numa maquina com gigabytes livres. A correcao nao
+# foi aumentar o heap (num microcontrolador nao ha `-X heapsize`), foi trocar
+# o idioma para fluxo, com memoria constante.
+if ! command -v micropython >/dev/null 2>&1; then
+    pula "micropython ausente (pacote micropython)"
+else
+    if bash micropython/espectro.sh > build/espectro.txt 2>&1; then
+        printf '  ok      CPython e MicroPython identicos a referencia em C
+'
+        printf '  ok      o idioma de acumular FALHA no heap padrao, e o de fluxo passa
+'
+        grep -E "^  (CPython|MicroPython) " build/espectro.txt             | sed 's/^  /        /'
+        grep -oE "MemoryError.*" build/espectro.txt | head -1             | sed 's/^/        /'
+    else
+        printf '  [31mFALHA[0m  a medicao do espectro falhou
+'
+        grep -E "FALHA" build/espectro.txt | head -4 | sed 's/^/        /'
+        falhas=$((falhas + 1))
+    fi
+fi
+
 cabecalho "placar"
 # "simulacoes" e nao "linguagens": sao TRES linguagens por QUATRO caminhos,
 # porque o mesmo Verilog passa por dois simuladores. Chamar quatro de
@@ -390,5 +422,7 @@ else
     printf '\n\033[32mPASSOU\033[0m -- tres linguagens de HDL identicas por SIMULACAO,\n'
     printf '         o Assembly RV32I identico por EXECUCAO na propria ISA,\n'
     printf '         e Verilog == SystemVerilog PROVADO para TODAS as entradas
+'
+    printf '         -- e o eixo produtividade <-> controle MEDIDO em bytes
 '
 fi

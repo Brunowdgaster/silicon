@@ -22,7 +22,78 @@ instalam em uma linha de `apt`.
 
 O detalhe do que a ALU faz e por que ela é o começo certo está em
 [`ALU.md`](ALU.md).
-
+## `micropython/` — o eixo produtividade↔controle, **medido em bytes**
+
+O plano deste projeto diz que *"MicroPython e Arduino mostram o espectro
+produtividade↔controle no mesmo periférico"*. Esse eixo é fácil de **descrever**
+e quase nunca medido.
+
+`micropython/alu.py` roda **sem uma alteração** no CPython e no MicroPython.
+Isso não é elegância: é o que torna a comparação honesta — se fossem dois
+arquivos, a diferença de memória poderia vir do código em vez do interpretador.
+
+Os dois produzem saída **idêntica à referência em C**, bit a bit, nos 5400
+casos — e idêntica entre si. Só depois disso os números abaixo significam algo:
+
+| interpretador | pico de RSS | tempo | o binário instalado |
+|---|---|---|---|
+| CPython 3.14 | 10,1 MB | 0,07 s | **7,2 MB** |
+| MicroPython 1.26 | **5,1 MB** | 0,19 s | **0,8 MB** |
+
+Nove vezes menor, metade da memória, **seis vezes mais lento**. É o trade-off,
+com número.
+
+### Mas o achado não é a tabela
+
+A primeira versão de `alu.py` acumulava os resultados numa lista e fazia
+`join` no fim — o idioma normal em Python. No MicroPython:
+
+```
+MemoryError: memory allocation failed, allocating 48600 bytes
+```
+
+**Quarenta e oito mil bytes. Numa máquina com gigabytes livres.**
+
+O heap do MicroPython é **fixo e pequeno por projeto**, e isso não é defeito do
+porte Unix: é o ponto da linguagem, que existe para rodar onde há dezenas de
+kilobytes.
+
+E a correção **não foi aumentar o heap**. Foi trocar o idioma: escrever em
+fluxo usa memória **constante**, independente do tamanho do corpus, e passa no
+heap padrão.
+
+`bash micropython/espectro.sh` mede as três coisas, e falha se qualquer uma
+não se reproduzir:
+
+| o que | resultado exigido |
+|---|---|
+| acumular, heap padrão | **tem de falhar** com `MemoryError` |
+| em fluxo, **mesmo** heap | tem de passar, byte a byte com o C |
+| acumular, `-X heapsize=64M` | tem de passar **com o mesmo resultado** |
+
+O terceiro existe para separar as causas: se com heap grande o resultado fosse
+*diferente*, a falha seria de **lógica** e não de memória, e o texto acima
+estaria errado.
+
+> **E num microcontrolador não existe `-X heapsize`.** A lição do eixo não é
+> "MicroPython usa menos memória": é que a **mesma linguagem** obriga a um
+> idioma diferente, e o código que funciona de um lado falha do outro.
+
+### Uma correção minha, registrada
+
+A primeira versão rejeitava seletor fora da tabela de 10 operações, e morreu na
+linha 1001 do corpus com `sel desconhecido: 9`.
+
+O corpus tem `0x9` e `0xf` **de propósito**: a referência em C devolve
+`00000000` para eles, e o `exaustividade()` do `python/compara.py` **falha se
+nenhum seletor inválido estiver presente** — porque o que a ALU faz diante de
+uma operação **indefinida** também é parte da especificação, e hardware que faz
+qualquer coisa ali é hardware não verificado.
+
+**Minha validação era mais estrita que o spec e teria rejeitado o próprio
+corpus de teste.**
+
+
 ## As ferramentas, o que cada uma faz e por que ela está aqui
 
 Binários não cabem no git. Esta seção é o que permite reconstruir o ambiente.

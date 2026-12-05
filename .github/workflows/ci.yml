@@ -23,7 +23,7 @@ jobs:
       - name: as tres ferramentas
         run: |
           sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y -qq verilator iverilog ghdl yosys tcl < /dev/null
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y -qq verilator iverilog ghdl yosys tcl micropython < /dev/null
           # `yosys` e `tcl` sao o nivel FORMAL, que e outra coisa e nao uma
           # simulacao melhor: o miter + SAT cobre as 2^68 entradas, onde a
           # simulacao cobre os 4200 vetores que rodaram.
