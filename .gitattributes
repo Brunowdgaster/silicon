@@ -22,6 +22,16 @@
 #
 # O `eol=lf` fixa a copia de trabalho tambem, e nao so o que vai para o
 # repositorio.
+# A regra geral vem primeiro: as especificas abaixo sao redundantes com ela, e
+# ficam porque DOCUMENTAM quais arquivos sao executados e por que cada um
+# importa. A primeira versao deste arquivo tinha so as especificas, e o `git
+# add` seguinte ainda avisava sobre .gitattributes, .yml, .gitignore e .md --
+# os arquivos que eu nao havia pensado em listar.
+#
+# Enumerar extensoes e um padrao que falha por omissao: o arquivo seguinte que
+# alguem criar nao estara na lista.
+* text=auto eol=lf
+
 *.sh    text eol=lf
 Makefile text eol=lf
 *.tcl   text eol=lf
