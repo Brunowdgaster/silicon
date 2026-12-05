@@ -1,0 +1,42 @@
+# Fim de linha: LF para tudo que e EXECUTADO.
+#
+# ## Por que este arquivo existe
+#
+# O `git add` deste repositorio avisava, em toda gravacao:
+#
+#     warning: in the working copy of 'verifica.sh',
+#              LF will be replaced by CRLF the next time Git touches it
+#
+# Isto e o `core.autocrlf` desta maquina Windows. O conteudo COMMITADO fica em
+# LF -- o git normaliza --, mas a copia de trabalho recebe CRLF no proximo
+# checkout. E um script com CRLF roda no Windows e QUEBRA no WSL, que e onde
+# tudo aqui e de fato executado.
+#
+# Esse foi o defeito que apareceu tres vezes neste portfolio, sempre com um
+# sintoma que nao mencionava fim de linha: uma vez o `verifica.sh` ficou com
+# `\r\r\n` depois de uma "correcao" que duplicou todas as linhas e quebrou as
+# continuacoes `\`; duas vezes um script recem-escrito veio com 46 de 75
+# linhas marcadas.
+#
+# Eu vinha consertando o sintoma com `tr -d '\r'` a cada vez. Esta e a causa.
+#
+# O `eol=lf` fixa a copia de trabalho tambem, e nao so o que vai para o
+# repositorio.
+*.sh    text eol=lf
+Makefile text eol=lf
+*.tcl   text eol=lf
+*.py    text eol=lf
+
+# Os fontes de HDL e C nao sao executados diretamente, mas as ferramentas
+# (ghdl, iverilog) tratam `\r` de formas diferentes, e um deles ja apareceu nos
+# avisos acima.
+*.v     text eol=lf
+*.sv    text eol=lf
+*.vhd   text eol=lf
+*.c     text eol=lf
+*.S     text eol=lf
+
+# Os dados tambem: o `casos.txt` e comparado byte a byte com o recalculado, e
+# um `\r` a mais seria uma divergencia em TODA linha -- com a suite acusando a
+# ALU por um problema de fim de linha.
+*.txt   text eol=lf
