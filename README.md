@@ -1,4 +1,79 @@
 # silicon — a mesma ALU em Verilog, SystemVerilog e VHDL, comparada bit a bit
+
+<!-- APRESENTACAO: gerado por p12-toolbelt/lua/apresenta.lua -->
+
+## Sobre este repositório
+
+Este é **um de catorze repositórios** de um portfólio cuja finalidade é demonstrar
+domínio do **maior número possível de linguagens de programação** — hoje
+**102 linguagens distintas**, e cada uma **verificada por execução**, não
+por aparecer numa lista.
+
+O que isso quer dizer, concretamente: nenhuma linguagem entra na contagem
+por ter um arquivo no repositório. Ela entra quando existe uma suíte que a
+**roda** e compara o resultado com uma referência independente — e quando
+essa suíte passa na integração contínua, numa máquina limpa. São
+**121 de 132** itens feitos no conjunto.
+
+O índice — o plano dos catorze projetos, o ambiente completo e a contagem
+auditável — está em
+**[poliglota](https://github.com/Brunowdgaster/poliglota)**.
+
+### As oito linguagens deste projeto
+
+- **Assembly RISC-V**
+- **C**
+- **Makefile**
+- **Python**
+- **SystemVerilog**
+- **Tcl**
+- **VHDL**
+- **Verilog**
+
+### As ferramentas usadas, e por quê
+
+Hardware descrito em três linguagens, **simulado sem FPGA**. `iverilog` e
+`verilator` simulam Verilog por dois caminhos independentes (dois simuladores
+que podem discordar, e a discordância seria o achado), `ghdl` simula VHDL, e
+`yosys` faz **prova formal de equivalência** por SAT — não comparação de
+amostras, mas demonstração para **todas** as entradas. `tcl` dirige essa
+prova, porque Tcl é a linguagem real de *tooling* de EDA.
+
+Para o firmware: `gcc-riscv64-unknown-elf` compila e `qemu-user` **executa**
+Assembly RISC-V na própria ISA. E `micropython` roda a mesma ALU no
+interpretador que caberia num microcontrolador.
+
+Toda ferramenta instalada para este portfólio está registrada no
+**[AMBIENTE.md](https://github.com/Brunowdgaster/poliglota/blob/main/AMBIENTE.md)**
+do índice — com versão, tamanho em disco, **o comando que a desinstala**
+e o motivo de ela existir. **Nada foi pago**: a regra declarada do
+portfólio é usar apenas o que é gratuito e sem cadastro.
+
+### Como foi desenvolvido
+
+4200 casos (5400 com o corpus completo), igualdade **exata** — a ALU é
+inteira, e inteiro ou bate ou não bate. A referência é em C, e há uma segunda
+em Python como **terceira voz**: se a referência em C tivesse um erro, as três
+descrições de hardware poderiam concordar com ela e estarem todas erradas
+juntas, com placar verde.
+
+O corpus inclui **seletores inválidos de propósito** (`0x9`, `0xf`), e a
+suíte **falha** se eles estiverem ausentes — porque o que a ALU faz diante de
+uma operação *indefinida* também é parte da especificação, e hardware que faz
+qualquer coisa ali é hardware não verificado.
+
+O MicroPython trouxe o eixo que o plano pedia, em bytes: o idioma normal do
+Python — acumular numa lista e `join` — **não cabe** no heap padrão
+(`MemoryError` em **48.600 bytes**, numa máquina com gigabytes livres), e a
+correção não foi aumentar o heap, foi trocar para fluxo.
+
+O método é o mesmo nos catorze repositórios: **a afirmação
+vem sempre com o comando que a verifica**. Quando uma ferramenta falta, a
+suíte diz `pulado` em vez de passar em silêncio — e a variável de
+ambiente **`P09_EXIGE=1`** transforma pulo em falha, que é o modo que a
+integração contínua usa. *Verde porque a ferramenta faltou* não é verde.
+
+<!-- FIM APRESENTACAO -->
 
 Três linguagens de descrição de hardware descrevem a **unidade
 lógico-aritmética do RV32I**. Quatro simulações rodam os **mesmos 4200 casos**,
